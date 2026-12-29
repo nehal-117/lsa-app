@@ -8,6 +8,7 @@ import pandas as pd
 import plotly.express as px
 import shapely
 import streamlit as st
+from folium.plugins import Draw
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import ListedColormap
 from matplotlib.figure import Figure
@@ -23,18 +24,24 @@ CLASSES = ["N2", "N1", "S3", "S2", "S1"]
 COLORS = ["#d73027", "#fc8d59", "#fee08b", "#91cf60", "#1a7837"]
 SATELLITE = ("https://server.arcgisonline.com/ArcGIS/rest/services/"
              "World_Imagery/MapServer/tile/{z}/{y}/{x}")
+HERE = Path(__file__).parent
+
+
+def load_json(name):
+    path = HERE / name
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+EXTRA, TR = load_json("column_aliases.json"), load_json("translations.json")
 ENGLISH = {
-    "lat": ["lat", "latitude"], "lon": ["lon", "long", "longitude"],
-    "x": ["x_utm", "x", "easting"], "y": ["y_utm", "y", "northing"],
-    "ece": ["ece_ds_m", "ece", "salinity"], "wt": ["wt_cm", "water_table"],
-    "canal": ["canal_dist_m", "canal_distance"], "temp": ["temp_c", "temperature"],
-    "clay": ["clay_pct", "clay"], "depth": ["soil_depth_cm", "soil_depth"],
-    "ph": ["ph", "soil_ph"], "yes": ["yes", "y", "true", "1", "10"],
+    "lat": ["latitude"], "lon": ["long", "longitude"],
+    "x": ["x_utm", "easting"], "y": ["y_utm", "northing"],
+    "ece": ["ece_ds_m", "salinity"], "wt": ["wt_cm", "water_table"],
+    "canal": ["canal_dist_m"], "temp": ["temp_c"], "clay": ["clay_pct"],
+    "depth": ["soil_depth_cm"], "ph": ["soil_ph"], "yes": ["y", "true", "1", "10"],
 }
 HEADERS = ["crop", "criterion", "a", "b", "c", "d", "weight",
-           "knockout", "include", "advice"]
-ALIAS_FILE = Path(__file__).with_name("column_aliases.json")
-EXTRA = json.loads(ALIAS_FILE.read_text(encoding="utf-8")) if ALIAS_FILE.exists() else {}
+           "knockout", "include", "advice", "advice_ar"]
 
 
 def norm(text):
@@ -50,7 +57,11 @@ def canonical(name):
     return next((k for k in keys if norm(name) in aliases(k)), norm(name))
 
 
-def read_table(file, sheet, strict=False):
+def t(text):
+    return TR.get(text, text) if st.session_state.lang == "ar" else text
+
+
+def read_table(file, sheet):
     file.seek(0)
     if file.name.lower().endswith("csv"):
         try:
@@ -60,125 +71,78 @@ def read_table(file, sheet, strict=False):
             return pd.read_csv(file, encoding="cp1256")
     book = pd.ExcelFile(file)
     found = next((n for n in book.sheet_names if norm(n) in aliases(sheet)), None)
-    if found is None:
-        if strict:
-            return None
-        found = book.sheet_names[0]
-    return book.parse(found)
-
-
-def number(value):
-    if value is None or pd.isna(value) or str(value).strip() == "":
-        return None
-    return float(value)
-
-
-def flag(value, default):
-    if value is None or pd.isna(value):
-        return default
-    return norm(value) in aliases("yes")
-
-
-def valid_shape(a, b, c, d):
-    if (a is None) != (b is None) or (c is None) != (d is None):
-        return False
-    if a is None and c is None:
-        return False
-    if (a is not None and a >= b) or (c is not None and c >= d):
-        return False
-    return b is None or c is None or b <= c
-
-
-def make_item(label, a, b, c, d, weight, critical, use, advice):
-    if not valid_shape(a, b, c, d):
-        raise ValueError(f"{label}: use a<b<=c<d, filled in pairs.")
-    nums = [v for v in (a, b, c, d) if v is not None]
-    span = (max(nums) - min(nums)) or max(abs(nums[0]), 1)
-    return {"key": canonical(label), "label": label, "a": a, "b": b, "c": c, "d": d,
-            "w": weight, "critical": critical, "use": use, "advice": advice,
-            "lo": min(nums) - span if min(nums) < 0 else 0.0, "hi": max(nums) + span}
-
-
-def clean_requirements(df):
-    rename = {col: h for col in df.columns for h in HEADERS if norm(col) in aliases(h)}
-    df = df.rename(columns=rename)
-    missing = [h for h in ["criterion", "a", "b", "c", "d"] if h not in df.columns]
-    if missing:
-        raise ValueError(f"Requirements table is missing columns: {missing}")
-    if "crop" not in df.columns:
-        df["crop"] = "Default"
-    df["crop"] = df["crop"].ffill().fillna("Default").astype(str).str.strip()
-    return df.dropna(subset=["criterion"])
+    return book.parse(found or book.sheet_names[0])
 
 
 def parse_crop(df, crop):
     items = []
     for _, row in df[df["crop"] == crop].iterrows():
-        advice = row.get("advice")
-        items.append(make_item(
-            str(row["criterion"]).strip(), *(number(row[p]) for p in "abcd"),
-            number(row.get("weight")), flag(row.get("knockout"), False),
-            flag(row.get("include"), True), "" if pd.isna(advice) else str(advice)))
-    if len({i["key"] for i in items}) != len(items):
-        raise ValueError("A criterion is repeated for this crop.")
-    weights = [i["w"] for i in items]
-    if all(w is None for w in weights):
-        weights = [1.0] * len(items)
-    if any(w is None or w < 0 for w in weights) or sum(weights) <= 0:
-        raise ValueError("Fill all weights with positive numbers, or leave all blank.")
-    for item, w in zip(items, weights):
-        item["w"] = w / sum(weights)
+        a, b, c, d = (float(row[p]) if pd.notna(row[p]) else None for p in "abcd")
+        if c is None:
+            c = d = b
+        if a is None:
+            a = b = min(0.0, c)
+        if not (a <= b <= c <= d) or (a == b and c == d):
+            raise ValueError(f"{row['criterion']}: a<=b<=c<=d")
+
+        def text(col, default=""):
+            return str(row[col]) if col in row and pd.notna(row[col]) else default
+
+        items.append({
+            "key": canonical(row["criterion"]), "label": str(row["criterion"]).strip(),
+            "a": a, "b": b, "c": c, "d": d, "w": float(text("weight", "1")),
+            "critical": norm(text("knockout")) in aliases("yes"),
+            "use": norm(text("include", "yes")) in aliases("yes"),
+            "advice": text("advice"), "advice_ar": text("advice_ar")})
+    total = sum(i["w"] for i in items)
+    if total <= 0 or len({i["key"] for i in items}) != len(items):
+        raise ValueError("Check weights and repeated criteria.")
+    for item in items:
+        item["w"] /= total
     return items
 
 
-def requirements_book(rows):
+def workbook(rows):
     buf = io.BytesIO()
-    readings = ["Lat", "Lon", "ECe_dS_m", "WT_cm", "Canal_Dist_m", "Temp_C",
-                "Clay_Pct", "Soil_Depth_cm", "pH"]
+    cols = ["Lat", "Lon", "ECe_dS_m", "WT_cm", "Canal_Dist_m", "Temp_C",
+            "Clay_Pct", "Soil_Depth_cm", "pH"]
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-        pd.DataFrame(columns=readings).to_excel(writer, sheet_name="Readings", index=False)
+        pd.DataFrame(columns=cols).to_excel(writer, sheet_name="Readings", index=False)
         pd.DataFrame(rows, columns=HEADERS).to_excel(
             writer, sheet_name="Requirements", index=False)
     return buf.getvalue()
 
 
-def cotton_trial():
-    values = [
-        ["ECe_dS_m", None, None, 7.7, 27, .320, "yes", "Leach salts and improve drainage."],
-        ["WT_cm", 50, 120, None, None, .202, "yes", "Improve subsurface drainage."],
-        ["Canal_Dist_m", None, None, 500, 3000, .188, "yes", "Assess water supply."],
-        ["Temp_C", 20, 24, 28, 34, .120, "no", "Adjust the sowing date."],
-        ["Clay_Pct", 5, 20, 50, 75, .075, "no", "Adjust irrigation intervals."],
-        ["Soil_Depth_cm", 30, 80, None, None, .055, "no", "Check for hardpans."],
-        ["pH", 5.5, 6.5, 8.2, 9.2, .040, "no", "Amend based on a soil test."],
-    ]
-    return [["Cotton", n, a, b, c, d, w, k, "yes", adv]
-            for n, a, b, c, d, w, k, adv in values]
+def trial_rows():
+    values = [("ECe_dS_m", 0, 0, 7.7, 27, .320, "yes"),
+              ("WT_cm", 50, 120, 300, 300, .202, "yes"),
+              ("Canal_Dist_m", 0, 0, 500, 3000, .188, "yes"),
+              ("Temp_C", 20, 24, 28, 34, .120, "no"),
+              ("Clay_Pct", 5, 20, 50, 75, .075, "no"),
+              ("Soil_Depth_cm", 30, 80, 200, 200, .055, "no"),
+              ("pH", 5.5, 6.5, 8.2, 9.2, .040, "no")]
+    return [["Cotton", *v, "yes", "", ""] for v in values]
 
 
 def read_vector(file):
     if file.name.lower().endswith(".zip"):
         with tempfile.TemporaryDirectory() as tmp:
             zipfile.ZipFile(file).extractall(tmp)
-            shp = next(Path(tmp).rglob("*.shp"), None)
-            if shp is None:
-                raise ValueError("No .shp file inside the ZIP.")
-            gdf = gpd.read_file(shp)
+            gdf = gpd.read_file(next(Path(tmp).rglob("*.shp")))
     else:
         gdf = gpd.read_file(io.BytesIO(file.getvalue()))
     if gdf.crs is None:
-        st.warning(f"{file.name} has no CRS; assuming EPSG:4326.")
         gdf = gdf.set_crs(4326)
-    return gdf.to_crs(UTM).geometry.union_all()
+    return gdf.to_crs(UTM)
 
 
 def fuzzy(x, a, b, c, d):
     mu = np.ones_like(x)
-    if a is not None:
+    if b > a:
         mu = np.minimum(mu, np.clip((x - a) / (b - a), 0, 1))
-    if c is not None:
+    if d > c:
         mu = np.minimum(mu, np.clip((d - x) / (d - c), 0, 1))
-    return np.where(np.isnan(x), np.nan, mu)
+    return mu
 
 
 def idw(xy, values, targets):
@@ -186,8 +150,8 @@ def idw(xy, values, targets):
     if ok.sum() < 3:
         raise ValueError("Each criterion needs at least 3 valid points.")
     dist, idx = cKDTree(xy[ok]).query(targets, k=min(12, ok.sum()))
-    weights = 1 / np.maximum(dist, 1e-6) ** 2
-    return (weights * values[ok][idx]).sum(1) / weights.sum(1)
+    w = 1 / np.maximum(dist, 1e-6) ** 2
+    return (w * values[ok][idx]).sum(1) / w.sum(1)
 
 
 def ahp(matrix):
@@ -204,73 +168,61 @@ def ahp(matrix):
     return w / w.sum(), cr
 
 
-def base_map():
-    fmap = folium.Map(location=[26.8, 30.8], zoom_start=6, tiles=None)
-    folium.TileLayer(SATELLITE, attr="Esri", name="Satellite").add_to(fmap)
-    folium.TileLayer("OpenStreetMap", name="Streets", show=False).add_to(fmap)
-    return fmap
-
-
-def make_figure(r, geom):
+def figure(cls, extent, geom):
     fig = Figure(figsize=(8.27, 8))
     ax = fig.subplots()
-    rows, cols = r["cls"].shape
-    extent = [r["x0"], r["x0"] + cols * r["res"], r["y0"] - rows * r["res"], r["y0"]]
-    ax.imshow(np.ma.masked_less(r["cls"], 0), cmap=ListedColormap(COLORS),
+    ax.imshow(np.ma.masked_less(cls, 0), cmap=ListedColormap(COLORS),
               vmin=-.5, vmax=4.5, extent=extent, interpolation="nearest")
     for part in getattr(geom, "geoms", [geom]):
         ax.plot(*part.exterior.xy, color="black", lw=1)
-    ax.legend(handles=[Patch(color=c, label=n) for n, c in zip(CLASSES, COLORS)][::-1],
+    ax.legend(handles=[Patch(color=c, label=n) for n, c in zip(CLASSES, COLORS)],
               loc="upper left", bbox_to_anchor=(1, 1))
-    ax.annotate("N", xy=(.95, .97), xytext=(.95, .87), xycoords="axes fraction",
-                ha="center", arrowprops={"arrowstyle": "->"})
-    ax.set(title="Land Suitability Map (UTM 36N)", xlabel="Easting (m)",
-           ylabel="Northing (m)", aspect="equal")
+    ax.set(title="Land Suitability Map (UTM 36N)", aspect="equal")
     ax.ticklabel_format(style="plain")
     return fig
 
 
-def to_png(fig):
+def png(fig):
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=250, bbox_inches="tight")
     return buf.getvalue()
 
 
-def make_pdf(r, geom, areas, weights, advice, crop):
+def pdf_report(fig, tables, advice):
     buf = io.BytesIO()
     with PdfPages(buf) as pdf:
-        pdf.savefig(make_figure(r, geom), bbox_inches="tight")
-        for title, df in [("Area by class", areas), ("Weights", weights)]:
-            fig = Figure(figsize=(8.27, 11.69))
-            ax = fig.subplots()
+        pdf.savefig(fig, bbox_inches="tight")
+        for title, df in tables:
+            page = Figure(figsize=(11.69, 8.27))
+            ax = page.subplots()
             ax.axis("off")
-            ax.set_title(f"{crop}: {title}")
-            ax.table(cellText=df.round(3).values, colLabels=df.columns, loc="upper center")
-            pdf.savefig(fig)
-        fig = Figure(figsize=(8.27, 11.69))
-        fig.text(.08, .93, "Recommendations", fontsize=14)
-        fig.text(.08, .89, "\n\n".join(advice), va="top", wrap=True, fontsize=10)
-        pdf.savefig(fig)
+            ax.set_title(title)
+            tab = ax.table(cellText=df.astype(str).values, colLabels=df.columns,
+                           loc="upper center")
+            tab.auto_set_column_width(range(len(df.columns)))
+            pdf.savefig(page, bbox_inches="tight")
+        page = Figure(figsize=(8.27, 11.69))
+        page.text(.08, .93, "Recommendations\n\n" + "\n\n".join(advice),
+                  va="top", wrap=True)
+        pdf.savefig(page)
     return buf.getvalue()
 
 
-def make_tif(r):
-    data = np.stack([r["si"], r["cls"], r["lim"]]).astype("float32")
-    data[:, r["cls"] < 0] = -9999
+def tif(layers, x0, y0, step):
+    data = np.stack(layers).astype("float32")
     with MemoryFile() as mem:
-        with mem.open(driver="GTiff", count=3, dtype="float32", nodata=-9999,
+        with mem.open(driver="GTiff", count=len(layers), dtype="float32", nodata=-1,
                       height=data.shape[1], width=data.shape[2], crs=f"EPSG:{UTM}",
-                      transform=from_origin(r["x0"], r["y0"], r["res"], r["res"])) as dst:
+                      transform=from_origin(x0, y0, step, step)) as dst:
             dst.write(data)
-            dst.descriptions = ("SI", "Class 0=N2..4=S1", "Limiting factor")
         return mem.read()
 
 
 st.set_page_config(page_title="Land Suitability Analysis", layout="wide")
 S = st.session_state
-S.setdefault("nonce", 0)
-S.setdefault("ver", 0)
-S.setdefault("crit", [])
+for name, value in {"nonce": 0, "ver": 0, "draw_id": 0, "lang": "en",
+                    "crit": [], "drawn": []}.items():
+    S.setdefault(name, value)
 
 
 def key(name):
@@ -284,307 +236,356 @@ def bind(widget_key, value):
 
 
 def reset():
-    nonce = S.nonce + 1
+    nonce, lang = S.nonce + 1, S.lang
     S.clear()
-    S.nonce = nonce
+    S.nonce, S.lang = nonce, lang
 
 
-def add_criterion():
-    try:
-        name = S[key("new_name")].strip()
-        values = [number(v) for v in S[key("new_bp")].split(",")]
-        a, b, c, d = values
-        item = make_item(name, a, b, c, d, .05, False, True, "")
-        if not item["key"] or item["key"] in [i["key"] for i in S.crit]:
-            raise ValueError
-        S.crit.append(item)
-    except ValueError:
-        S.add_error = "Use a unique name and a,b,c,d (e.g. ,,5,10)."
+def switch_language():
+    S.lang = "ar" if S.lang == "en" else "en"
+    S.ver += 1
 
+
+def clear_drawing():
+    S.drawn = []
+    S.draw_id += 1
+
+
+def upload(title, types, name):
+    st.write(t(title))
+    return st.file_uploader(title, types, key=f"{name}_{S.nonce}",
+                            label_visibility="collapsed")
+
+
+def show_name(item):
+    return t(item["key"]) if S.lang == "ar" and item["key"] in TR else item["label"]
+
+
+if S.lang == "ar":
+    st.markdown("<style>.stMarkdown,h1,h2,h3,label,[data-testid='stCaptionContainer']"
+                "{direction:rtl;text-align:right}</style>", unsafe_allow_html=True)
 
 with st.sidebar:
-    st.header("Data input")
-    table = st.file_uploader("Field readings", ["xlsx", "csv"], key=f"tbl_{S.nonce}")
-    req_file = st.file_uploader("Crop requirements (or a sheet in the readings file)",
-                                ["xlsx", "csv"], key=f"req_{S.nonce}")
-    st.download_button("Download Excel template", requirements_book(cotton_trial()),
+    st.button("English" if S.lang == "ar" else "العربية", on_click=switch_language)
+    st.header(t("Data input"))
+    table = upload("Field readings", ["xlsx", "csv"], "tbl")
+    req_file = upload("Crop requirements (optional separate file)", ["xlsx", "csv"], "req")
+    st.download_button(t("Download Excel template"), workbook(trial_rows()),
                        "lsa_template.xlsx")
-    aoi = st.file_uploader("AOI (.zip / .geojson)", ["zip", "geojson"], key=f"aoi_{S.nonce}")
-    canals = st.file_uploader("Canals override (optional)", ["zip", "geojson"],
-                              key=f"can_{S.nonce}")
-    temp_tif = st.file_uploader("Temperature GeoTIFF override (optional)", ["tif", "tiff"],
-                                key=f"tmp_{S.nonce}")
-    res = st.number_input("Cell size (m)", 5, 500, 10, key=f"res_{S.nonce}")
+    res = st.number_input(t("Cell size (m)"), 5, 500, 10, key=f"res_{S.nonce}")
 
-    st.header("Crop and criteria")
-    crop, requirements = None, None
-    try:
-        source = req_file or table
-        if source:
-            raw_req = read_table(source, "requirements", strict=req_file is None) \
-                if req_file or source.name.lower().endswith("xlsx") else None
-            if raw_req is not None:
-                requirements = clean_requirements(raw_req)
-        if requirements is not None:
-            crop = st.selectbox("Crop", list(requirements["crop"].unique()),
-                                key=f"crop_{S.nonce}_{source.file_id}")
-            signature = (source.file_id, crop)
-            if S.get("signature") != signature:
-                S.crit = parse_crop(requirements, crop)
-                S.signature = signature
+    st.header(t("Study area"))
+    modes = {"all": "All points", "draw": "Draw on map", "file": "Zones file"}
+    mode = st.radio("mode", list(modes), format_func=lambda m: t(modes[m]),
+                    key=f"mode_{S.nonce}", label_visibility="collapsed")
+    zones, chosen = None, []
+    if mode == "file":
+        zfile = upload("Zones (.zip / .geojson)", ["zip", "geojson"], "aoi")
+        if zfile:
+            try:
+                zones = read_vector(zfile)
+                cols = [c for c in zones.columns if c != "geometry"]
+                if cols:
+                    col = st.selectbox(t("Zone name column"), cols)
+                    names = zones[col].astype(str)
+                else:
+                    names = pd.Series(zones.index.astype(str), index=zones.index)
+                chosen = st.multiselect(t("Select zones (empty = all)"), names.unique())
+                if chosen:
+                    zones = zones[names.isin(chosen)]
+            except Exception as error:
+                st.error(error)
+    if mode == "draw":
+        st.button(t("Clear drawing"), on_click=clear_drawing)
+
+    st.header(t("Crop and criteria"))
+    crop = None
+    source = req_file or table
+    if source and (req_file or source.name.lower().endswith("xlsx")):
+        try:
+            req = read_table(source, "requirements")
+            req = req.rename(columns={c: h for c in req.columns for h in HEADERS
+                                      if norm(c) in aliases(h)})
+            if "crop" not in req:
+                req["crop"] = "Default"
+            req["crop"] = req["crop"].ffill().fillna("Default").astype(str)
+            req = req.dropna(subset=["criterion"])
+            crops = list(req["crop"].unique())
+            index = crops.index(S.crop) if S.get("crop") in crops else 0
+            crop = st.selectbox(t("Crop"), crops, index, key=key("crop_box"))
+            S.crop = crop
+            if S.get("signature") != (source.file_id, crop):
+                S.crit = parse_crop(req, crop)
+                S.signature = (source.file_id, crop)
                 S.ver += 1
-        else:
-            S.crit = []
+        except Exception as error:
+            S.crit, crop = [], None
             S.pop("signature", None)
-    except Exception as error:
-        S.crit, crop = [], None
+            st.error(f"Requirements: {error}")
+    else:
+        S.crit = []
         S.pop("signature", None)
-        st.error(f"Requirements error: {error}")
 
-    active = []
-    for i, item in enumerate(S.crit):
+    for item in S.crit:
         k = item["key"]
-        with st.expander(item["label"]):
-            item["use"] = st.checkbox("Include", key=bind(key(f"use_{k}"), item["use"]))
+        with st.expander(show_name(item)):
+            item["use"] = st.checkbox(t("Include"), key=bind(key(f"use_{k}"), item["use"]))
             item["critical"] = st.checkbox(
-                "Knock-out", key=bind(key(f"ko_{k}"), item["critical"]))
-            item["w"] = st.slider("Weight", 0.0, 1.0, step=.001, format="%.3f",
+                t("Knock-out"), key=bind(key(f"ko_{k}"), item["critical"]))
+            item["w"] = st.slider(t("Weight"), 0.0, 1.0, step=.001, format="%.3f",
                                   key=bind(key(f"w_{k}"), float(item["w"])))
-            for p in "abcd":
-                if item[p] is not None:
-                    item[p] = st.slider(p, float(item["lo"]), float(item["hi"]),
-                                        key=bind(key(f"{p}_{k}"), float(item[p])))
-            if st.button("Delete criterion", key=key(f"del_{k}")):
-                S.crit.pop(i)
-                S.ver += 1
-                st.rerun()
-        if item["use"]:
-            active.append(item)
-    if crop:
-        with st.expander("Add criterion"):
-            st.text_input("Name", key=key("new_name"))
-            st.text_input("Breakpoints a,b,c,d", key=key("new_bp"))
-            st.button("Add", on_click=add_criterion)
-            if "add_error" in S:
-                st.error(S.pop("add_error"))
+            for col, p in zip(st.columns(2) * 2, "abcd"):
+                item[p] = col.number_input(p, key=bind(key(f"{p}_{k}"), float(item[p])))
+    active = [i for i in S.crit if i["use"]]
 
 main, side = st.columns([4, 1])
 with side:
-    st.subheader("Manage")
-    st.button("Delete / Reset Session", on_click=reset)
+    st.subheader(t("Manage"))
+    st.button(t("Delete / Reset Session"), on_click=reset)
 
 with main:
-    st.title("Land Suitability Analysis")
-    if not table or not active:
-        st.info("Upload field readings and crop requirements.")
-        st_folium(base_map(), height=600, use_container_width=True,
-                  returned_objects=[], key=f"base_{S.nonce}")
-        st.stop()
-    st.caption(f"Crop: {crop}")
-    try:
-        df = read_table(table, "readings")
-        columns = ["-"] + list(df.columns)
+    st.title(t("Land Suitability Analysis"))
+    slot = st.container()
+    fmap = folium.Map(location=[26.8, 30.8], zoom_start=6, tiles=None)
+    folium.TileLayer(SATELLITE, attr="Esri", name="Satellite").add_to(fmap)
+    folium.TileLayer("OpenStreetMap", name="Streets", show=False).add_to(fmap)
+    if mode == "draw":
+        Draw(draw_options={"polyline": False, "circle": False, "marker": False,
+                           "circlemarker": False}).add_to(fmap)
 
-        def pick(k, label):
-            names = aliases(k) | {norm(label)}
-            found = next((c for c in df.columns if norm(c) in names), "-")
-            return st.selectbox(label, columns, columns.index(found),
-                                key=f"map_{k}_{table.file_id}_{S.nonce}")
+    result = None
+    if table and active:
+        try:
+            df = read_table(table, "readings")
+            columns = ["-"] + list(df.columns)
 
-        with st.expander("Column mapping"):
-            coords = {k: pick(k, k.upper()) for k in ["lat", "lon", "x", "y"]}
-            mapping = {c["key"]: pick(c["key"], c["label"]) for c in active}
+            def pick(k, label):
+                names = aliases(k) | {norm(label)}
+                found = next((c for c in df.columns if norm(c) in names), "-")
+                return st.selectbox(label, columns, columns.index(found),
+                                    key=f"map_{k}_{table.file_id}")
 
-        report = []
-        for field, column in {**coords, **mapping}.items():
-            if column != "-":
-                values = pd.to_numeric(df[column], errors="coerce")
-                report.append({"Field": field, "Column": str(column),
-                               "Valid": int(values.count()),
-                               "Missing %": round(values.isna().mean() * 100, 1),
-                               "Min": values.min(), "Max": values.max()})
-        with st.expander("Data quality report"):
-            st.dataframe(pd.DataFrame(report), hide_index=True)
+            with slot.expander(t("Column mapping")):
+                coords = {k: pick(k, k.upper()) for k in ["lat", "lon", "x", "y"]}
+                mapping = {c["key"]: pick(c["key"], c["label"]) for c in active}
+            missing = [c["label"] for c in active if mapping[c["key"]] == "-"]
+            if missing:
+                raise ValueError(f"Map or exclude: {', '.join(missing)}")
+            with slot.expander(t("Data quality report")):
+                st.dataframe(df[list(mapping.values())]
+                             .apply(pd.to_numeric, errors="coerce").describe().T)
 
-        geographic = "-" not in (coords["lat"], coords["lon"])
-        names = ("lon", "lat") if geographic else ("x", "y")
-        if "-" in [coords[n] for n in names]:
-            raise ValueError("Map Lat/Lon or X/Y columns.")
-        pts = np.column_stack([pd.to_numeric(df[coords[n]], errors="coerce") for n in names])
-        keep = np.isfinite(pts).all(1)
-        df, pts = df[keep], pts[keep]
-        if len(pts) < 3:
-            raise ValueError("At least 3 points with coordinates are required.")
-        if geographic:
-            pts = np.column_stack(Transformer.from_crs(4326, UTM, always_xy=True)
-                                  .transform(pts[:, 0], pts[:, 1]))
+            geographic = "-" not in (coords["lat"], coords["lon"])
+            names = ("lon", "lat") if geographic else ("x", "y")
+            pts = np.column_stack(
+                [pd.to_numeric(df[coords[n]], errors="coerce") for n in names])
+            keep = np.isfinite(pts).all(1)
+            df, pts = df[keep], pts[keep]
+            if geographic:
+                pts = np.column_stack(Transformer.from_crs(4326, UTM, always_xy=True)
+                                      .transform(pts[:, 0], pts[:, 1]))
+            hull = shapely.MultiPoint(pts).convex_hull.buffer(50)
 
-        geom = (read_vector(aoi) if aoi
-                else shapely.MultiPoint(pts).convex_hull.buffer(50))
-        xmin, ymin, xmax, ymax = geom.bounds
-        step = max(res, np.sqrt((xmax - xmin) * (ymax - ymin) / 3e6))
-        if step > res:
-            st.warning(f"Large area: cell size raised to {step:.0f} m.")
-        xs = np.arange(xmin + step / 2, xmax, step)
-        ys = np.arange(ymax - step / 2, ymin, -step)
-        X, Y = np.meshgrid(xs, ys)
-        inside = shapely.contains_xy(geom, X, Y)
-        cells = np.column_stack((X[inside], Y[inside]))
-
-        mus = []
-        for c in active:
-            k = c["key"]
-            if not valid_shape(*(c[p] for p in "abcd")):
-                raise ValueError(f"{c['label']}: breakpoints must be a<b<=c<d.")
-            if k == "canal" and canals:
-                lines = shapely.segmentize(read_vector(canals), step)
-                values = cKDTree(shapely.get_coordinates(lines)).query(cells)[0]
-            elif k == "temp" and temp_tif:
-                with MemoryFile(temp_tif.getvalue()) as mem, mem.open() as src:
-                    tx, ty = Transformer.from_crs(UTM, src.crs, always_xy=True).transform(
-                        cells[:, 0], cells[:, 1])
-                    sampled = np.ma.stack(list(src.sample(zip(tx, ty), masked=True)))
-                    values = sampled[:, 0].astype(float).filled(np.nan)
+            if mode == "draw" and S.drawn:
+                shapes = [shapely.geometry.shape(g) for g in S.drawn]
+                geom = gpd.GeoSeries(shapes, crs=4326).to_crs(UTM).union_all()
+            elif mode == "file" and zones is not None:
+                geom = zones.geometry.union_all()
             else:
-                if mapping[k] == "-":
-                    raise ValueError(f"Map a column for {c['label']}, or exclude it.")
-                values = idw(pts, pd.to_numeric(df[mapping[k]], errors="coerce")
-                             .to_numpy(float), cells)
-            mus.append(fuzzy(values, *(c[p] for p in "abcd")))
+                geom = hull
+            if geom.difference(hull.buffer(500)).area > .1 * geom.area:
+                slot.warning(t("Part of the area is far from the points; "
+                               "results there are extrapolated."))
 
-        w = np.array([c["w"] for c in active])
-        if w.sum() == 0:
-            raise ValueError("Weights cannot all be zero.")
-        w = w / w.sum()
-        mu = np.array(mus)
-        valid = np.isfinite(mu).all(0)
-        if not valid.any():
-            raise ValueError("No valid cells inside the boundary.")
-        mu = np.where(valid, mu, 1)
-        si = np.exp(w @ np.log(np.maximum(mu, .01))) * 100
-        critical = np.array([c["critical"] for c in active])
-        si = np.where((mu[critical] < .2).any(0), np.minimum(si, 59.9), si)
-        cls = np.digitize(si, [20, 40, 60, 80])
-        lim = np.where(mu.min(0) < .999, mu.argmin(0) + 1, 0)
+            xmin, ymin, xmax, ymax = geom.bounds
+            step = max(res, np.sqrt((xmax - xmin) * (ymax - ymin) / 2e6))
+            xs = np.arange(xmin + step / 2, xmax, step)
+            ys = np.arange(ymax - step / 2, ymin, -step)
+            X, Y = np.meshgrid(xs, ys)
+            inside = shapely.contains_xy(geom, X, Y)
+            if not inside.any():
+                raise ValueError("The area is smaller than one cell.")
+            cells = np.column_stack((X[inside], Y[inside]))
 
-        def grid(values):
-            out = np.full(X.shape, -1.0)
-            out[inside] = np.where(valid, values, -1)
-            return out
+            raw = np.array([idw(pts, pd.to_numeric(df[mapping[c["key"]]], errors="coerce")
+                                .to_numpy(float), cells) for c in active])
+            if any(not (c["a"] <= c["b"] <= c["c"] <= c["d"]) for c in active):
+                raise ValueError("Breakpoints must be a<=b<=c<=d.")
+            mu = np.array([fuzzy(v, c["a"], c["b"], c["c"], c["d"])
+                           for v, c in zip(raw, active)])
+            w = np.array([c["w"] for c in active])
+            if w.sum() <= 0:
+                raise ValueError("Weights cannot all be zero.")
+            w = w / w.sum()
+            si = np.exp(w @ np.log(np.maximum(mu, .01))) * 100
+            critical = np.array([c["critical"] for c in active])
+            si = np.where((mu[critical] < .2).any(0), np.minimum(si, 59.9), si)
+            cls = np.digitize(si, [20, 40, 60, 80])
+            lim = np.where(mu.min(0) < .999, mu.argmin(0) + 1, 0)
 
-        r = {"si": grid(si), "cls": grid(cls).astype(int), "lim": grid(lim).astype(int),
-             "x0": xmin, "y0": ymax, "res": step}
-    except Exception as error:
-        st.error(f"Analysis failed: {error}")
+            def grid(values):
+                out = np.full(X.shape, -1.0)
+                out[inside] = values
+                return out
+
+            g_si, g_cls, g_lim = grid(si), grid(cls).astype(int), grid(lim).astype(int)
+            result = True
+        except Exception as error:
+            slot.error(f"Analysis failed: {error}")
+    else:
+        slot.info(t("Upload field readings and crop requirements."))
+
+    if result:
+        to_utm = Transformer.from_crs(4326, UTM, always_xy=True)
+        boundary = gpd.GeoSeries([geom], crs=UTM).to_crs(4326)
+        west, south, east, north = boundary.total_bounds
+        lon, lat = np.meshgrid(np.linspace(west, east, 800),
+                               np.linspace(north, south, 800))
+        px_, py_ = to_utm.transform(lon, lat)
+        col = ((px_ - xmin) // step).astype(int)
+        row = ((ymax - py_) // step).astype(int)
+        ok = (col >= 0) & (col < len(xs)) & (row >= 0) & (row < len(ys))
+        view = np.full(lon.shape, -1)
+        view[ok] = g_cls[row[ok], col[ok]]
+        palette = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] + [255]
+                            for h in COLORS] + [[0, 0, 0, 0]], dtype=np.uint8)
+        opacity = slot.slider(t("Opacity"), 0.0, 1.0, .7)
+        folium.raster_layers.ImageOverlay(
+            palette[view], [[south, west], [north, east]], opacity=opacity,
+            mercator_project=True, name="Suitability").add_to(fmap)
+        folium.GeoJson(boundary.__geo_interface__, name="Boundary",
+                       style_function=lambda _: {"color": "red", "fill": False}
+                       ).add_to(fmap)
+        fmap.fit_bounds([[south, west], [north, east]])
+
+    folium.LayerControl().add_to(fmap)
+    event = st_folium(fmap, height=600, use_container_width=True,
+                      returned_objects=["last_clicked", "last_active_drawing"],
+                      key=f"map_{S.nonce}_{S.draw_id}") or {}
+    drawing = event.get("last_active_drawing")
+    if mode == "draw" and drawing and drawing["geometry"]["type"] == "Polygon" \
+            and drawing["geometry"] not in S.drawn:
+        S.drawn.append(drawing["geometry"])
+        st.rerun()
+    if not result:
         st.stop()
 
-    total = valid.sum()
-    counts = np.bincount(cls[valid], minlength=5)
-    areas = pd.DataFrame({"Class": CLASSES, "Feddan": counts * step ** 2 / FEDDAN,
-                          "Hectare": counts * step ** 2 / 1e4,
-                          "Percent": counts / total * 100}).iloc[::-1]
-    labels = ["None"] + [c["label"] for c in active]
-    sub = pd.DataFrame({"Class": np.array(CLASSES)[cls[valid]],
-                        "Limiting factor": np.array(labels)[lim[valid]]})
-    sub = sub.value_counts().reset_index(name="cells")
-    sub["Feddan"] = sub.pop("cells") * step ** 2 / FEDDAN
-
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Area (feddan)", f"{total * step ** 2 / FEDDAN:,.1f}")
-    k2.metric("Mean SI", f"{si[valid].mean():.1f}")
-    k3.metric("Suitable S1+S2", f"{counts[3:].sum() / total:.1%}")
-
-    opacity = st.slider("Opacity", 0.0, 1.0, .7)
-    to_ll = Transformer.from_crs(UTM, 4326, always_xy=True)
-    to_utm = Transformer.from_crs(4326, UTM, always_xy=True)
-    boundary = gpd.GeoSeries([geom], crs=UTM).to_crs(4326)
-    west, south, east, north = boundary.total_bounds
-    lon, lat = np.meshgrid(np.linspace(west, east, 800), np.linspace(north, south, 800))
-    px_, py_ = to_utm.transform(lon, lat)
-    col = ((px_ - xmin) // step).astype(int)
-    row = ((ymax - py_) // step).astype(int)
-    ok = (col >= 0) & (col < len(xs)) & (row >= 0) & (row < len(ys))
-    view = np.full(lon.shape, -1)
-    view[ok] = r["cls"][row[ok], col[ok]]
-    palette = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] + [255] for h in COLORS]
-                       + [[0, 0, 0, 0]], dtype=np.uint8)
-
-    legend = " &nbsp; ".join(f"<span style='color:{c}'>&#9632;</span> {n}"
-                             for n, c in zip(CLASSES[::-1], COLORS[::-1]))
-    fmap = base_map()
-    folium.raster_layers.ImageOverlay(palette[view], [[south, west], [north, east]],
-                                      opacity=opacity, mercator_project=True,
-                                      name="Suitability").add_to(fmap)
-    folium.GeoJson(boundary.__geo_interface__, name="Boundary",
-                   style_function=lambda _: {"color": "red", "fill": False}).add_to(fmap)
-    for x, y in zip(*to_ll.transform(pts[:, 0], pts[:, 1])):
-        folium.CircleMarker([y, x], radius=2, color="white").add_to(fmap)
-    fmap.fit_bounds([[south, west], [north, east]])
-    folium.LayerControl().add_to(fmap)
-    clicked = st_folium(fmap, height=600, use_container_width=True,
-                        returned_objects=["last_clicked"], key=f"map_view_{S.nonce}")
-    st.markdown(legend, unsafe_allow_html=True)
-
-    if clicked and clicked.get("last_clicked"):
-        p = clicked["last_clicked"]
+    st.markdown(" &nbsp; ".join(f"<span style='color:{c}'>&#9632;</span> {n}"
+                                for n, c in zip(CLASSES[::-1], COLORS[::-1])),
+                unsafe_allow_html=True)
+    if event.get("last_clicked"):
+        p = event["last_clicked"]
         x, y = to_utm.transform(p["lng"], p["lat"])
         i, j = int((ymax - y) // step), int((x - xmin) // step)
-        if 0 <= i < len(ys) and 0 <= j < len(xs) and r["cls"][i, j] >= 0:
-            st.info(f"SI {r['si'][i, j]:.1f} | {CLASSES[r['cls'][i, j]]} | "
-                    f"Limiting factor: {labels[r['lim'][i, j]]}")
+        if 0 <= i < len(ys) and 0 <= j < len(xs) and g_cls[i, j] >= 0:
+            factor = show_name(active[g_lim[i, j] - 1]) if g_lim[i, j] else "-"
+            st.info(f"SI {g_si[i, j]:.1f} | {CLASSES[g_cls[i, j]]} | {factor}")
 
-    st.dataframe(areas.round(2), hide_index=True)
-    c1, c2 = st.columns(2)
+    counts = np.bincount(cls, minlength=5)
+    areas = pd.DataFrame({"Class": CLASSES, "Feddan": counts * step ** 2 / FEDDAN,
+                          "Hectare": counts * step ** 2 / 1e4,
+                          "Percent": counts / len(cls) * 100}).iloc[::-1].round(2)
+    k1, k2, k3 = st.columns(3)
+    k1.metric(t("Area (feddan)"), f"{len(cls) * step ** 2 / FEDDAN:,.1f}")
+    k2.metric(t("Mean SI"), f"{si.mean():.1f}")
+    k3.metric(t("Suitable S1+S2"), f"{counts[3:].sum() / len(cls):.1%}")
+    st.dataframe(areas.rename(columns=t), hide_index=True)
     colors = dict(zip(CLASSES, COLORS))
+    c1, c2 = st.columns(2)
     c1.plotly_chart(px.pie(areas, names="Class", values="Feddan", color="Class",
                            color_discrete_map=colors))
-    c2.plotly_chart(px.bar(areas, x="Class", y="Feddan", text_auto=".1f", color="Class",
+    c2.plotly_chart(px.bar(areas, x="Class", y="Feddan", color="Class",
                            color_discrete_map=colors))
-    st.subheader("Subclasses")
-    st.dataframe(sub.round(2), hide_index=True)
 
-    st.subheader("Recommendations")
-    share = np.bincount(lim[valid], minlength=len(labels)) / total
-    advice = [f"{labels[i]} ({share[i]:.0%} of area): "
-              + (active[i - 1]["advice"] or "Field assessment is recommended.")
-              for i in np.argsort(share)[::-1] if i and share[i] >= .05]
-    advice = advice or ["No dominant limiting factor."]
-    for line in advice:
-        st.write(f"- {line}")
-
-    with st.expander("Advanced: AHP pairwise matrix"):
-        st.caption("Edit values above the diagonal (Saaty 1/9 to 9).")
-        short = [c["label"] for c in active]
-        ratio = np.where(w > 0, w, .001)
-        start = pd.DataFrame(ratio[:, None] / ratio[None, :], index=short, columns=short)
-        if len(active) <= 15:
-            matrix = st.data_editor(start, key=key("ahp" + "".join(short))).to_numpy(float)
-            if (matrix[np.triu_indices(len(active), 1)] > 0).all():
-                new_w, cr = ahp(matrix)
-                st.write(f"CR = {cr:.3f}")
-
-                def apply_weights(items=active, values=new_w):
-                    for item, value in zip(items, values):
-                        item["w"] = float(value)
-                    S.ver += 1
-
-                st.button("Apply weights", disabled=cr >= .1, on_click=apply_weights)
+    def factor_table(tr, name):
+        def reason(i, m, means):
+            c = active[i]
+            if c["b"] > c["a"] and c["d"] > c["c"]:
+                best = f"{c['b']:g} - {c['c']:g}"
+            elif c["d"] > c["c"]:
+                best = f"<= {c['c']:g}"
             else:
-                st.error("All values must be positive.")
+                best = f">= {c['b']:g}"
+            return (f"{name(c)}: {tr('average')} {raw[i, m].mean():.1f}, "
+                    f"{tr('optimum')} {best}, {tr('score')} {means[i]:.2f}")
 
-weights = pd.DataFrame({"Criterion": [c["label"] for c in active], "Weight": w})
-current = [[crop, c["label"], c["a"], c["b"], c["c"], c["d"], c["w"],
-            "yes" if c["critical"] else "no", "yes" if c["use"] else "no", c["advice"]]
-           for c in S.crit]
+        rows = []
+        for code in range(4, -1, -1):
+            m = cls == code
+            if not m.any():
+                continue
+            means = mu[:, m].mean(1)
+            top = np.flatnonzero(means >= means.max() - .005)
+            low = means.argmin()
+            weak = means[low] < .999
+            rows.append({
+                tr("Class"): CLASSES[code],
+                tr("Feddan"): round(m.sum() * step ** 2 / FEDDAN, 2),
+                tr("Strongest factor"): ", ".join(name(active[i]) for i in top),
+                tr("Why strongest"): " | ".join(reason(i, m, means) for i in top),
+                tr("Weakest factor"): name(active[low]) if weak else "-",
+                tr("Why weakest"): reason(low, m, means) if weak else "-"})
+        return pd.DataFrame(rows)
+
+    st.subheader(t("Strongest and weakest factors by class"))
+    st.table(factor_table(t, show_name))
+
+    st.subheader(t("Recommendations"))
+    share = np.bincount(lim, minlength=len(active) + 1) / len(lim)
+    main_limits = [i for i in np.argsort(share)[::-1] if i and share[i] >= .05]
+    for i in main_limits:
+        c = active[i - 1]
+        note = c["advice_ar"] if S.lang == "ar" else c["advice"]
+        st.write(f"- {show_name(c)} ({share[i]:.0%}): "
+                 f"{note or t('Field assessment is recommended.')}")
+    if not main_limits:
+        st.write(t("No dominant limiting factor."))
+
+    with st.expander(t("Advanced: AHP pairwise matrix")):
+        labels = [c["label"] for c in active]
+        ratio = np.maximum(w, .001)
+        start = pd.DataFrame(ratio[:, None] / ratio[None, :], labels, labels)
+        matrix = st.data_editor(start, key=key("ahp" + "".join(labels))).to_numpy(float)
+        if 1 < len(active) <= 15 and (matrix > 0).all():
+            new_w, cr = ahp(matrix)
+            st.write(f"CR = {cr:.3f}")
+
+            def apply_weights(items=active, values=new_w):
+                for item, value in zip(items, values):
+                    item["w"] = float(value)
+                S.ver += 1
+
+            st.button(t("Apply weights"), disabled=cr >= .1, on_click=apply_weights)
+
+extent = [xmin, xmin + len(xs) * step, ymax - len(ys) * step, ymax]
 with side:
-    st.subheader("Save As")
-    st.download_button("Requirements (xlsx)", requirements_book(current),
-                       "requirements.xlsx")
-    st.download_button("GeoTIFF", make_tif(r), "suitability.tif")
-    st.download_button("Areas CSV", areas.to_csv(index=False), "areas.csv")
-    st.download_button("HTML map", fmap.get_root().render(), "map.html")
-    if st.button("Export map (PNG)"):
-        st.download_button("Download PNG", to_png(make_figure(r, geom)), "map.png")
-    if st.button("Generate PDF Report"):
-        st.download_button("Download PDF",
-                           make_pdf(r, geom, areas, weights, advice, crop), "report.pdf")
+    st.subheader(t("Save As"))
+    st.download_button("GeoTIFF", tif([g_si, g_cls, g_lim], xmin, ymax, step),
+                       "suitability.tif")
+    st.download_button(t("Areas CSV"), areas.to_csv(index=False), "areas.csv")
+    st.download_button(t("Factors CSV"),
+                       factor_table(t, show_name).to_csv(index=False)
+                       .encode("utf-8-sig"), "factors.csv")
+    st.download_button(t("Study area (GeoJSON)"), boundary.to_json(), "area.geojson")
+    st.download_button(t("Points in area (CSV)"),
+                       df[shapely.contains_xy(geom, pts[:, 0], pts[:, 1])]
+                       .to_csv(index=False).encode("utf-8-sig"), "points.csv")
+    st.download_button(t("HTML map"), fmap.get_root().render(), "map.html")
+    st.download_button(t("Requirements (xlsx)"), workbook(
+        [[crop, c["label"], c["a"], c["b"], c["c"], c["d"], c["w"],
+          "yes" if c["critical"] else "no", "yes" if c["use"] else "no",
+          c["advice"], c["advice_ar"]] for c in S.crit]), "requirements.xlsx")
+    if st.button(t("Export map (PNG)")):
+        st.download_button("PNG", png(figure(g_cls, extent, geom)), "map.png")
+    if st.button(t("Generate PDF Report")):
+        english = factor_table(str, lambda c: c["label"])
+        summary = english.drop(columns=["Why strongest", "Why weakest"])
+        notes = [f"{r['Class']}: {r['Why weakest']}" for _, r in english.iterrows()]
+        notes += [f"{active[i - 1]['label']}: {active[i - 1]['advice']}"
+                  for i in main_limits]
+        weights = pd.DataFrame({"Criterion": [c["label"] for c in active],
+                                "Weight": w.round(3)})
+        st.download_button("PDF", pdf_report(
+            figure(g_cls, extent, geom),
+            [(f"{crop}: area", areas), ("Factors", summary), ("Weights", weights)],
+            notes), "report.pdf")
