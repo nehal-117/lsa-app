@@ -67,13 +67,13 @@ I18N = {
         "name": "Name", "breakpoints": "Breakpoints a,b,c,d", "add": "Add",
         "add_err": "Use a unique name and a,b,c,d (e.g. ,,5,10).",
         "fuzzy_title": "Fuzzy membership a, b, c, d definitions",
-        "fuzzy_explain": (
-            "• a = Lower Bound: μ starts rising from 0.0.\n"
-            "• b = Start of Optimum: μ reaches 1.0.\n"
-            "• c = End of Optimum: μ leaves 1.0 and starts falling.\n"
-            "• d = Upper Bound: μ falls to 0.0.\n"
-            "Use a,b for increasing criteria, c,d for decreasing criteria, or a,b,c,d for trapezoidal."
-        ),
+        "fuzzy_inc": "Criterion type: Increasing (uses a, b only)",
+        "fuzzy_dec": "Criterion type: Decreasing (uses c, d only)",
+        "fuzzy_trap": "Criterion type: Trapezoidal (uses a, b, c, d)",
+        "fuzzy_a": "a (Lower Bound - start of tolerance): membership starts rising from 0.0.",
+        "fuzzy_b": "b (Start of Optimum): membership reaches 1.0.",
+        "fuzzy_c": "c (End of Optimum): membership ends 1.0 and starts falling.",
+        "fuzzy_d": "d (Upper Bound - max tolerance): membership falls to 0.0.",
         "help_a": "a: Lower Bound — μ starts rising from 0.0",
         "help_b": "b: Start of Optimum — μ reaches 1.0",
         "help_c": "c: End of Optimum — μ starts falling from 1.0",
@@ -91,7 +91,7 @@ I18N = {
         "mean_si": "Mean SI", "suitable_s1s2": "Suitable S1+S2", "opacity": "Opacity",
         "click_si": "SI", "click_class": "Class", "click_weakest": "Weakest/Limiting",
         "click_strongest": "Strongest", "subclasses": "Subclasses",
-        "tab_sub": "By Limiting Factor (Subclasses)",
+        "tab_sub": "By Limiting Factor (with Strongest & Weakest)",
         "tab_class": "Class Summary (Strongest/Weakest)",
         "recommendations": "Recommendations", "of_area": "of area",
         "fallback_advice": "Field assessment is recommended.",
@@ -99,12 +99,14 @@ I18N = {
         "ahp_title": "Advanced: AHP pairwise matrix",
         "ahp_caption": "Edit values above the diagonal (Saaty 1/9 to 9).",
         "cr": "CR", "apply_weights": "Apply weights", "must_positive": "All values must be positive.",
-        "col_class": "Class", "col_limiting": "Limiting factor",
-        "col_weak_mean": "Weakest (mean μ)", "col_weak_mu": "Weakest μ",
-        "col_strong": "Strongest (ties shown)", "col_strong_mu": "Strongest μ",
+        "col_class": "Class", "col_limiting": "Weakest factor (Limiting)",
+        "col_weak_mu": "Weakest μ",
+        "col_strong": "Strongest factor (ties shown)", "col_strong_mu": "Strongest μ",
         "col_reason": "Reason", "col_feddan": "Feddan", "col_hectare": "Hectare",
         "col_percent": "Percent %", "col_mean_si": "Mean SI", "none": "None",
-        "ko_note": " — knock-out (<0.20)", "zone_draw_title": "Select / Draw Zone",
+        "ko_note": " — knock-out (<0.20)",
+        "zone_draw_title": "Select / Draw Zone (اختيار أو رسم المنطقة)",
+        "zone_instructions": "1) Select a zone from the dropdown if the AOI file has multiple zones, OR 2) Draw a polygon/rectangle directly on the map using the draw tools (top-left of the map).",
         "drawn_area": "Drawn polygon area: {area} feddan",
         "use_drawn": "Use drawn polygon for analysis",
         "error_map_coords": "Map Lat/Lon or X/Y columns.",
@@ -114,6 +116,7 @@ I18N = {
         "error_breakpoints": "{label}: breakpoints must be a<b<=c<d.",
         "error_map_column": "Map a column for {label}, or exclude it.",
         "warning_large_area": "Large area: cell size raised to {step:.0f} m.",
+        "step1_upload": "Upload data first",
     },
     "ar": {
         "language": "اللغة / Language", "data_input": "مدخلات البيانات",
@@ -131,13 +134,13 @@ I18N = {
         "name": "الاسم", "breakpoints": "نقاط القطع a,b,c,d", "add": "إضافة",
         "add_err": "استخدم اسمًا فريدًا ونقاط a,b,c,d (مثال: ,,5,10).",
         "fuzzy_title": "تعريف نقاط الدالة الضبابية a, b, c, d",
-        "fuzzy_explain": (
-            "• a = بداية التسامح (Lower Bound): تبدأ عندها درجة الملاءمة بالارتفاع من 0.0.\n"
-            "• b = بداية النطاق الأمثل (Start of Optimum): تصل عندها درجة الملاءمة إلى 1.0.\n"
-            "• c = نهاية النطاق الأمثل (End of Optimum): ينتهي عندها النطاق الأمثل وتبدأ بالانخفاض.\n"
-            "• d = الحد الأقصى للتسامح (Upper Bound): تهبط عندها درجة الملاءمة إلى 0.0.\n"
-            "استخدم a,b للمعايير التزايدية، و c,d للمعايير التناقصية، أو a,b,c,d للمعايير شبه المنحرفة."
-        ),
+        "fuzzy_inc": "نوع المعيار: تزايدي — يستخدم a و b",
+        "fuzzy_dec": "نوع المعيار: تناقصي — يستخدم c و d",
+        "fuzzy_trap": "نوع المعيار: شبه منحرف — يستخدم a و b و c و d",
+        "fuzzy_a": "• a (بداية التسامح - Lower Bound): القيمة التي تبدأ عندها درجة الملاءمة بالارتفاع من 0.0.",
+        "fuzzy_b": "• b (بداية النطاق الأمثل - Start of Optimum): القيمة التي تصل عندها درجة الملاءمة إلى 1.0 مكتملة.",
+        "fuzzy_c": "• c (نهاية النطاق الأمثل - End of Optimum): القيمة التي ينتهي عندها النطاق الأمثل (1.0) وتبدأ درجة الملاءمة بالانخفاض.",
+        "fuzzy_d": "• d (الحد الأقصى للتسامح - Upper Bound): القيمة التي تهبط عندها درجة الملاءمة إلى 0.0 تماماً.",
         "help_a": "a: بداية التسامح — تبدأ عندها μ بالارتفاع من 0.0",
         "help_b": "b: بداية النطاق الأمثل — تصل عندها μ إلى 1.0",
         "help_c": "c: نهاية النطاق الأمثل — تبدأ عندها μ بالانخفاض من 1.0",
@@ -156,8 +159,9 @@ I18N = {
         "area_feddan": "المساحة (فدان)", "mean_si": "متوسط مؤشر الصلاحية",
         "suitable_s1s2": "المناسب (S1+S2)", "opacity": "الشفافية",
         "click_si": "مؤشر الصلاحية", "click_class": "الفئة",
-        "click_weakest": "الأضعف/المحدد", "click_strongest": "الأقوى",
-        "subclasses": "الفئات الفرعية", "tab_sub": "حسب العامل المحدد (فئات فرعية)",
+        "click_weakest": "الأضعف (المحدد)", "click_strongest": "الأقوى",
+        "subclasses": "الفئات الفرعية",
+        "tab_sub": "حسب العامل المحدد (مع الأقوى والأضعف)",
         "tab_class": "ملخص الفئات (الأقوى/الأضعف)", "recommendations": "التوصيات",
         "of_area": "من المساحة", "fallback_advice": "يوصى بإجراء مسح ميداني.",
         "no_dominant": "لا يوجد عامل محدد سائد.",
@@ -165,14 +169,15 @@ I18N = {
         "ahp_caption": "عدّل القيم فوق القطر (Saaty من 1/9 إلى 9).",
         "cr": "نسبة الاتساق CR", "apply_weights": "تطبيق الأوزان",
         "must_positive": "جميع القيم يجب أن تكون موجبة.",
-        "col_class": "الفئة", "col_limiting": "العامل المحدد",
-        "col_weak_mean": "الأضعف (متوسط μ)", "col_weak_mu": "متوسط μ للأضعف",
+        "col_class": "الفئة", "col_limiting": "أضعف عامل (المحدد)",
+        "col_weak_mu": "متوسط μ للأضعف",
         "col_strong": "أقوى عامل (مع المتعادلين)", "col_strong_mu": "متوسط μ للأقوى",
         "col_reason": "السبب", "col_feddan": "المساحة (فدان)",
         "col_hectare": "المساحة (هكتار)", "col_percent": "النسبة %",
         "col_mean_si": "متوسط SI", "none": "لا يوجد",
         "ko_note": " — أقل من حد القطع 0.20",
-        "zone_draw_title": "اختيار / رسم المنطقة (Zone)",
+        "zone_draw_title": "تحديد المنطقة (اختيار من قائمة أو رسم على الخريطة)",
+        "zone_instructions": "1) اختر منطقة من القائمة إذا كان ملف الحدود يحتوي على مناطق متعددة، أو 2) ارسم مضلعاً/مستطيلاً مباشرةً على الخريطة باستخدام أزرار الرسم (أعلى يسار الخريطة).",
         "drawn_area": "مساحة المضلع المرسوم: {area} فدان",
         "use_drawn": "استخدام المضلع المرسوم في التحليل",
         "error_map_coords": "يرجى مطابقة أعمدة Lat/Lon أو X/Y.",
@@ -182,6 +187,7 @@ I18N = {
         "error_breakpoints": "{label}: نقاط القطع يجب أن تكون a<b<=c<d.",
         "error_map_column": "يرجى مطابقة عمود للمعيار {label} أو استبعاده.",
         "warning_large_area": "المساحة كبيرة: تم رفع حجم الخلية إلى {step:.0f} م.",
+        "step1_upload": "ارفع البيانات أولاً",
     },
 }
 
@@ -544,8 +550,6 @@ with st.sidebar:
     aoi = st.file_uploader(t("aoi"), ["zip", "geojson"], key=f"aoi_{S.nonce}")
 
     aoi_gdf = None
-    selected_zone = None
-    all_zones_label = t("all_zones")
     aoi_id = getattr(aoi, "file_id", aoi.name if aoi else "none")
     if aoi is not None:
         try:
@@ -553,12 +557,6 @@ with st.sidebar:
         except Exception as error:
             st.error(f"{t('aoi_error')}: {error}")
             aoi_gdf = None
-    if aoi_gdf is not None and len(aoi_gdf) > 0:
-        zone_names = list(dict.fromkeys(aoi_gdf["zone_name"].astype(str).tolist()))
-        selected_zone = st.selectbox(
-            t("select_zone"), [all_zones_label] + zone_names,
-            key=f"zone_sel_{aoi_id}_{S.nonce}",
-        )
 
     canals = st.file_uploader(t("canals_opt"), ["zip", "geojson"], key=f"can_{S.nonce}")
     temp_tif = st.file_uploader(t("temp_opt"), ["tif", "tiff"], key=f"tmp_{S.nonce}")
@@ -566,7 +564,10 @@ with st.sidebar:
 
     st.header(t("crop_criteria"))
     with st.expander(t("fuzzy_title")):
-        st.write(t("fuzzy_explain"))
+        st.write(t("fuzzy_a"))
+        st.write(t("fuzzy_b"))
+        st.write(t("fuzzy_c"))
+        st.write(t("fuzzy_d"))
 
     crop, requirements = None, None
     try:
@@ -600,6 +601,17 @@ with st.sidebar:
     for i, item in enumerate(S.crit):
         k = item["key"]
         with st.expander(crit_disp(item)):
+            # تعريفات a,b,c,d تظهر تحت كل معيار مباشرةً
+            if item["a"] is not None and item["c"] is not None:
+                st.caption(t("fuzzy_trap"))
+                st.markdown(f"**{t('fuzzy_a')}**\n\n**{t('fuzzy_b')}**\n\n**{t('fuzzy_c')}**\n\n**{t('fuzzy_d')}**")
+            elif item["a"] is not None:
+                st.caption(t("fuzzy_inc"))
+                st.markdown(f"**{t('fuzzy_a')}**\n\n**{t('fuzzy_b')}**")
+            else:
+                st.caption(t("fuzzy_dec"))
+                st.markdown(f"**{t('fuzzy_c')}**\n\n**{t('fuzzy_d')}**")
+
             item["use"] = st.checkbox(t("include"), key=bind(key(f"use_{k}"), item["use"]))
             item["critical"] = st.checkbox(t("knockout"),
                                            key=bind(key(f"ko_{k}"), item["critical"]))
@@ -633,7 +645,18 @@ with side:
 with main:
     st.title(t("title"))
 
-    with st.expander(t("zone_draw_title"), expanded=False):
+    # ===== قسم اختيار / رسم المنطقة (ظاهر دائماً) =====
+    with st.expander(t("zone_draw_title"), expanded=True):
+        st.info(t("zone_instructions"))
+        selected_zone = None
+        all_zones_label = t("all_zones")
+        if aoi_gdf is not None and len(aoi_gdf) > 0:
+            zone_names = list(dict.fromkeys(aoi_gdf["zone_name"].astype(str).tolist()))
+            selected_zone = st.selectbox(
+                t("select_zone"), [all_zones_label] + zone_names,
+                key=f"zone_sel_{aoi_id}_{S.nonce}",
+            )
+
         zmap = base_map()
         if aoi_gdf is not None and len(aoi_gdf) > 0:
             for _, row in aoi_gdf.iterrows():
@@ -645,26 +668,28 @@ with main:
                 ).add_to(zmap)
             b = aoi_gdf.to_crs(4326).total_bounds
             zmap.fit_bounds([[b[1], b[0]], [b[3], b[2]]])
+
         folium.plugins.Draw(
             export=True, position="topleft",
             draw_options={"polyline": False, "rectangle": True, "circle": False,
                           "polygon": True, "marker": False, "circlemarker": False},
             edit_options={"edit": True, "remove": True},
         ).add_to(zmap)
-        z_draw = st_folium(zmap, height=400, use_container_width=True,
-                           returned_objects=["all_drawings"],
-                           key=f"draw_map_{S.nonce}_{aoi_id}")
+
+        z_draw = st_folium(
+            zmap, height=420, use_container_width=True,
+            returned_objects=["all_drawings"],
+            key=f"draw_map_{S.nonce}_{aoi_id}",
+        )
         drawn_geom = extract_drawn_geom(z_draw.get("all_drawings") if z_draw else None)
         use_drawn = False
         if drawn_geom is not None:
-            st.caption(t("drawn_area", area=f"{drawn_geom.area / FEDDAN:,.1f}"))
+            st.success(t("drawn_area", area=f"{drawn_geom.area / FEDDAN:,.1f}"))
             use_drawn = st.checkbox(t("use_drawn"), value=True,
                                     key=bind(f"use_drawn_{S.nonce}", True))
 
     if not table or not active:
         st.info(t("info_upload"))
-        st_folium(base_map(), height=600, use_container_width=True,
-                  returned_objects=[], key=f"base_{S.nonce}")
         st.stop()
 
     st.caption(f"{t('crop_label')}: {crop}")
@@ -786,33 +811,60 @@ with main:
     }).iloc[::-1]
 
     labels = [t("none")] + [crit_disp(c) for c in active]
-    sub = pd.DataFrame({
-        t("col_class"): np.array(CLASSES)[cls[valid]],
-        t("col_limiting"): np.array(labels)[lim[valid]],
-    })
-    sub = sub.value_counts().reset_index(name="cells")
-    sub[t("col_feddan")] = sub.pop("cells") * step ** 2 / FEDDAN
-
-    # Class summary with weakest & strongest mean mu (all ties shown)
-    class_rows = []
     mu_v = mu[:, valid]
     cls_v = cls[valid]
     si_v = si[valid]
     lim_v = lim[valid]
+    valid_idx = list(range(1, len(active) + 1))
+
+    # جدول Subclasses غني بالأضعف والأقوى والسبب
+    sub = pd.DataFrame({
+        t("col_class"): np.array(CLASSES)[cls_v],
+        t("col_limiting"): np.array(labels)[lim_v],
+    })
+    sub_counts = sub.value_counts().reset_index(name="cells")
+
+    sub_rows = []
+    for _, row in sub_counts.iterrows():
+        cname = row[t("col_class")]
+        lname = row[t("col_limiting")]
+        n_cells = int(row["cells"])
+        mask = (np.array(CLASSES)[cls_v] == cname) & (np.array(labels)[lim_v] == lname)
+        means = [None] + [float(mu_v[j, mask].mean()) for j in range(len(active))]
+        weak_mu = min(means[idx] for idx in valid_idx)
+        strong_ties = tied_names(active, means, valid_idx, kind="max")
+        strong_mu = max(means[idx] for idx in valid_idx)
+        l_idx = labels.index(lname) if lname in labels else 0
+        ko_flag = (l_idx > 0 and active[l_idx - 1]["critical"] and weak_mu < 0.2)
+        reason = (
+            (active[l_idx - 1]["advice"] if l_idx > 0 and active[l_idx - 1]["advice"]
+             else t("fallback_advice"))
+            + (t("ko_note") if ko_flag else "")
+        )
+        sub_rows.append({
+            t("col_class"): cname,
+            t("col_limiting"): lname,
+            t("col_weak_mu"): round(weak_mu, 3),
+            t("col_strong"): strong_ties,
+            t("col_strong_mu"): round(strong_mu, 3),
+            t("col_reason"): reason,
+            t("col_feddan"): n_cells * step ** 2 / FEDDAN,
+        })
+    sub = pd.DataFrame(sub_rows).sort_values(t("col_feddan"), ascending=False)
+
+    # ملخص كل فئة
+    class_rows = []
     for ci, cname in enumerate(CLASSES):
         mask = cls_v == ci
         if not mask.any():
             continue
         n_cells = int(mask.sum())
         means = [None] + [float(mu_v[j, mask].mean()) for j in range(len(active))]
-        valid_idx = list(range(1, len(active) + 1))
         weak_i = min(valid_idx, key=lambda idx: means[idx])
         strong_ties = tied_names(active, means, valid_idx, kind="max")
         weak_mu = means[weak_i]
         strong_mu = max(means[idx] for idx in valid_idx)
-        ko_flag = (
-            active[weak_i - 1]["critical"] and weak_mu < 0.2
-        )
+        ko_flag = active[weak_i - 1]["critical"] and weak_mu < 0.2
         reason = (
             active[weak_i - 1]["advice"] or t("fallback_advice")
         ) + (t("ko_note") if ko_flag else "")
@@ -821,7 +873,7 @@ with main:
             t("col_feddan"): n_cells * step ** 2 / FEDDAN,
             t("col_percent"): n_cells / total * 100,
             t("col_mean_si"): float(si_v[mask].mean()),
-            t("col_weak_mean"): crit_disp(active[weak_i - 1]),
+            t("col_limiting"): crit_disp(active[weak_i - 1]),
             t("col_weak_mu"): round(weak_mu, 3),
             t("col_strong"): strong_ties,
             t("col_strong_mu"): round(strong_mu, 3),
@@ -875,10 +927,21 @@ with main:
         x, y = to_utm.transform(p["lng"], p["lat"])
         i, j = int((ymax - y) // step), int((x - xmin) // step)
         if 0 <= i < len(ys) and 0 <= j < len(xs) and r["cls"][i, j] >= 0:
+            # أقوى عامل في نقطة الكليك مع التعادل
+            m_col = mu[:, np.where(valid)[0][min(
+                np.argmin(np.abs(cells[:, 0] - x) + np.abs(cells[:, 1] - y)),
+                len(cells) - 1
+            )]]
+            max_m = float(np.max(m_col))
+            strong_click = ", ".join(
+                crit_disp(active[jj]) for jj in range(len(active))
+                if abs(m_col[jj] - max_m) <= 1e-2
+            )
             st.info(
                 f"{t('click_si')}: {r['si'][i, j]:.1f} | "
                 f"{t('click_class')}: {CLASSES[r['cls'][i, j]]} | "
-                f"{t('click_weakest')}: {labels[r['lim'][i, j]]}"
+                f"{t('click_weakest')}: {labels[r['lim'][i, j]]} | "
+                f"{t('click_strongest')}: {strong_click}"
             )
 
     st.dataframe(areas.round(2), hide_index=True)
