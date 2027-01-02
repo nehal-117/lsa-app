@@ -142,7 +142,8 @@ def analyse(pts, values, rules, area, res):
     si = np.where((mu[ko] < .2).any(0), np.minimum(si, 59.9), si)
     cls = np.digitize(si, [20, 40, 60, 80])
     lim = np.where(mu.min(0) < .999, mu.argmin(0) + 1, 0)
-    return dict(inside=inside, si=si, cls=cls, lim=lim, mu=mu, raw=raw, w=w,
+    strong = (mu + w[:, None] * 1e-6).argmax(0) + 1
+    return dict(inside=inside, si=si, cls=cls, lim=lim, strong=strong, mu=mu, raw=raw, w=w,
                 step=step, x0=xmin, y0=ymax)
 
 
@@ -157,7 +158,8 @@ def layer_style(r, layer, n):
         return grid(r, r["cls"]), ListedColormap(COLORS), 0, 4
     if layer == "Suitability index":
         return grid(r, r["si"]), "RdYlGn", 0, 100
-    return grid(r, r["lim"]), "tab20", 0, 19
+    key = "lim" if layer == "Limiting factor" else "strong"
+    return grid(r, r[key]), "tab20", 0, 19
 
 
 def figure(r, crs_name):
@@ -195,9 +197,9 @@ def exports(r, crs, tables, notes):
 
 
 def geotiff(r, crs):
-    data = np.stack([grid(r, r[k]) for k in ("si", "cls", "lim")]).astype("float32")
+    data = np.stack([grid(r, r[k]) for k in ("si", "cls", "lim", "strong")]).astype("float32")
     with MemoryFile() as mem:
-        with mem.open(driver="GTiff", count=3, dtype="float32", nodata=-1, crs=crs,
+        with mem.open(driver="GTiff", count=4, dtype="float32", nodata=-1, crs=crs,
                       height=data.shape[1], width=data.shape[2],
                       transform=from_origin(r["x0"], r["y0"], r["step"], r["step"])) as dst:
             dst.write(data)
@@ -210,6 +212,110 @@ for name, value in dict(lang="en", v=0, n=0, drawn=[], seen=None, demo=False,
                         readings=pd.DataFrame(columns=["Lat", "Lon"], dtype=float),
                         criteria=tidy(pd.DataFrame(columns=CRIT))).items():
     S.setdefault(name, value)
+
+
+def show(name):
+    return TR.get(norm(name), name) if S.lang == "ar" else name
+
+
+def save(frame):
+    S.readings, S.criteria = S.now[0], frame
+    S.v += 1
+
+
+def change(row, field, widget):
+    frame = tidy(S.now[1])
+    frame.loc[row, field] = S[widget]
+    save(frame)
+
+
+def delete(row):
+    save(tidy(S.now[1]).drop(row))
+
+
+def add_criterion():
+    frame = tidy(S.now[1])
+    name = S[f"newname{S.n}"].strip()
+    if name:
+        row = dict(crop=S.get(f"crop{S.n}") or "Crop", criterion=name, a=0, b=0,
+                   c=50, d=100, weight=.1, knockout=False, include=True,
+                   source="assumed", advice="", advice_ar="")
+        save(pd.concat([frame, pd.DataFrame([row])], ignore_index=True))
+        S[f"newname{S.n}"] = ""
+
+
+def apply_ahp(rows, weights):
+    frame = tidy(S.now[1])
+    frame.loc[rows, "weight"] = weights
+    save(frame)
+
+
+def criteria_panel(frame, crop):
+    st.header(t("Criteria"))
+    helps = {"a": "Score starts rising from 0", "b": "Start of optimum (score 1)",
+             "c": "End of optimum", "d": "Score returns to 0"}
+    for i, r in frame[(frame["crop"] == crop) & (frame["criterion"] != "")].iterrows():
+        def args(field, value):
+            widget = f"s{S.n}_{S.v}_{i}_{field}_{value}"
+            return dict(key=widget, value=value, on_change=change, args=(i, field, widget))
+
+        with st.expander(show(r["criterion"])):
+            st.checkbox(t("Include"), **args("include", bool(r["include"])))
+            st.checkbox(t("Knock-out"), **args("knockout", bool(r["knockout"])))
+            weight = 0.0 if pd.isna(r["weight"]) else float(r["weight"])
+            st.slider(t("Weight"), 0.0, max(1.0, weight), step=.001, format="%.3f",
+                      **args("weight", weight))
+            limits = [float(r[p]) for p in "abcd" if pd.notna(r[p])]
+            if limits:
+                low = min(0.0, min(limits) * 1.5)
+                high = max(max(limits) * 1.6, low + 1)
+                for p in "abcd":
+                    if pd.notna(r[p]):
+                        st.slider(p, low, high, help=t(helps[p]), **args(p, float(r[p])))
+            st.button(t("Delete criterion"), key=f"del{S.n}_{i}", on_click=delete, args=(i,))
+    with st.expander(t("Add criterion")):
+        st.text_input(t("Name"), key=f"newname{S.n}")
+        st.button(t("Add"), key="add_btn", on_click=add_criterion)
+
+
+def ahp_table(rules, rows):
+    st.caption(t("Edit only the cells above the diagonal (Saaty 1/9 to 9)."))
+    n = len(rules)
+    if not 2 <= n <= 15:
+        st.info(t("AHP needs 2 to 15 criteria."))
+        return
+    names = [show(r["criterion"]) for r in rules]
+    w = np.nan_to_num(np.array([r["weight"] for r in rules], float))
+    w = np.maximum(w, .001)
+    start = pd.DataFrame(w[:, None] / w[None, :], names, names).round(3)
+    token = "_".join(f"{x:.4f}" for x in w)
+    matrix = st.data_editor(start, key=f"ahp{S.n}_{S.v}_{token}").to_numpy(float)
+    upper = np.triu(matrix, 1)
+    if not (upper[np.triu_indices(n, 1)] > 0).all():
+        st.error(t("All values must be positive."))
+        return
+    full = upper + np.eye(n)
+    low = np.tril_indices(n, -1)
+    full[low] = 1 / full.T[low]
+    values, vectors = np.linalg.eig(full)
+    k = np.argmax(values.real)
+    new = np.abs(vectors[:, k].real)
+    new = new / new.sum()
+    ri = [0, 0, 0, .58, .9, 1.12, 1.24, 1.32, 1.41, 1.45, 1.49, 1.51, 1.48, 1.56,
+          1.57, 1.59]
+    cr = max(0, (values[k].real - n) / (n - 1) / ri[n]) if n > 2 else 0
+    st.dataframe(pd.DataFrame({t("Criterion"): names, t("Weight"): new.round(3)}),
+                 hide_index=True)
+    st.metric(t("Consistency ratio (CR < 0.10)"), f"{cr:.3f}")
+    st.button(t("Apply weights"), key="ahp_btn", disabled=cr >= .1,
+              on_click=apply_ahp, args=(rows, new))
+
+
+def about():
+    st.subheader(t("Developed by"))
+    st.markdown("**Nehal Ali**\n\n"
+                "[LinkedIn](https://www.linkedin.com/in/nehal-ali11/)\n\n"
+                "[nehalalialjelany@gmail.com](mailto:nehalalialjelany@gmail.com)")
 
 
 def switch_language():
@@ -230,9 +336,23 @@ def reset():
     S.lang, S.n = keep
 
 
+CSS = """<style>
+.hero{background:linear-gradient(120deg,#0f766e,#166534);color:white;padding:18px 24px;
+border-radius:14px;margin-bottom:14px}
+.hero h1{color:white;font-size:28px;margin:0;padding:0}
+.hero p{margin:4px 0 0;opacity:.85}
+[data-testid="stMetric"],[data-testid="stExpander"]{border:1px solid rgba(128,128,128,.25);
+border-radius:12px}
+[data-testid="stMetric"]{padding:12px 16px}
+.stButton button,.stDownloadButton button{border-radius:10px;width:100%}
+.block-container{padding-top:3rem}
+</style>"""
+st.markdown(CSS, unsafe_allow_html=True)
 if S.lang == "ar":
-    st.markdown("<style>.stMarkdown,h1,h2,h3,label{direction:rtl;text-align:right}</style>",
-                unsafe_allow_html=True)
+    st.markdown("<style>.stMarkdown,h1,h2,h3,label,.hero,[data-testid='stCaptionContainer']"
+                "{direction:rtl;text-align:right}</style>", unsafe_allow_html=True)
+    if not TR:
+        st.error(f"translations.json was not found at: {TR_FILE}")
 
 with st.sidebar:
     st.button("English" if S.lang == "ar" else "العربية", on_click=switch_language,
@@ -266,12 +386,15 @@ with st.sidebar:
     res = st.number_input(t("Cell size (m)"), 1, 1000, 10, key=f"res{S.n}")
     st.button(t("Delete / Reset"), on_click=reset, key="reset_btn")
 
-st.title(t("Land Suitability Analysis"))
+st.markdown(f"<div class='hero'><h1>{t('Land Suitability Analysis')}</h1>"
+            f"<p>{t('GIS decision support for agricultural land')}</p></div>",
+            unsafe_allow_html=True)
 center, right = st.columns([3, 1])
 
 with center:
-    map_tab, data_tab, table_tab, help_tab = st.tabs(
-        [t("Map"), t("Readings and criteria"), t("Results tables"), t("How to use")])
+    map_tab, data_tab, ahp_tab, table_tab, help_tab, about_tab = st.tabs(
+        [t("Map"), t("Readings and criteria"), t("AHP matrix"), t("Results tables"),
+         t("How to use"), t("About")])
 
 with data_tab:
     st.caption(t("Edit cells or add rows. Criterion names must match reading columns."))
@@ -287,10 +410,11 @@ with data_tab:
     criteria = st.data_editor(
         S.criteria, num_rows="dynamic", key=f"c{S.n}_{S.v}",
         column_config={
-            "knockout": st.column_config.CheckboxColumn(default=False),
-            "include": st.column_config.CheckboxColumn(default=True),
+            **{c: st.column_config.Column(t(c)) for c in CRIT},
+            "knockout": st.column_config.CheckboxColumn(t("knockout"), default=False),
+            "include": st.column_config.CheckboxColumn(t("include"), default=True),
             "source": st.column_config.SelectboxColumn(
-                options=["measured", "reference", "assumed"], default="assumed")})
+                t("source"), options=["measured", "reference", "assumed"], default="assumed")})
     S.now = (readings, criteria)
     criteria = tidy(criteria)
 
@@ -303,7 +427,16 @@ with right:
     crops = list(criteria["crop"].unique())
     crop = st.selectbox(t("Crop"), crops, key=f"crop{S.n}") if crops else None
 rules = criteria[(criteria["crop"] == crop) & criteria["include"]
-                 & (criteria["criterion"] != "")].drop_duplicates("criterion").to_dict("records")
+                 & (criteria["criterion"] != "")].drop_duplicates("criterion")
+rule_rows = list(rules.index)
+rules = rules.to_dict("records")
+
+with st.sidebar:
+    criteria_panel(criteria, crop)
+with ahp_tab:
+    ahp_table(rules, rule_rows)
+with about_tab:
+    about()
 
 with data_tab:
     cols = list(readings.columns)
@@ -350,7 +483,7 @@ with map_tab:
         st.error(error)
     if result and result["step"] > res:
         st.warning(f"{t('Cell size (m)')}: {result['step']:.0f}")
-    layers = ["Class", "Suitability index", "Limiting factor"]
+    layers = ["Class", "Suitability index", "Limiting factor", "Strongest factor"]
     layer = st.selectbox(t("Map layer"), layers, key="layer",
                          format_func=lambda x, m=(TR if S.lang == "ar" else {}): m.get(x, x))
     opacity = st.slider(t("Opacity"), 0.0, 1.0, .7, key="opacity")
@@ -401,13 +534,14 @@ with map_tab:
     if result and layer == "Class":
         st.markdown(" &nbsp; ".join(f"<span style='color:{c}'>&#9632;</span> {n}"
                     for n, c in zip(CLASSES[::-1], COLORS[::-1])), unsafe_allow_html=True)
-    elif result and layer == "Limiting factor":
+    elif result and layer.endswith("factor"):
         colors = Figure().subplots().imshow([[0]], cmap="tab20", vmin=0, vmax=19)
-        names = [t("None")] + [r["criterion"] for r in rules]
+        names = [t("None")] + [show(r["criterion"]) for r in rules]
         st.markdown(" &nbsp; ".join(
             "<span style='color:#%02x%02x%02x'>&#9632;</span> %s"
             % (*[int(255 * v) for v in to_rgba(colors.cmap(colors.norm(i)))[:3]], n)
-            for i, n in enumerate(names)), unsafe_allow_html=True)
+            for i, n in enumerate(names)
+            if i or layer == "Limiting factor"), unsafe_allow_html=True)
 
 if not result:
     with right:
@@ -415,7 +549,7 @@ if not result:
     st.stop()
 
 cls, mu, raw, step = (result[k] for k in ("cls", "mu", "raw", "step"))
-names = [r["criterion"] for r in rules]
+names = [show(r["criterion"]) for r in rules]
 counts = np.bincount(cls, minlength=5)
 areas = pd.DataFrame({"Class": CLASSES, "Feddan": counts * step ** 2 / 4200.83,
                       "Hectare": counts * step ** 2 / 1e4,
